@@ -5,7 +5,7 @@ struct ContentView: View {
         TabView {
             QwenChatBenchView()
                 .tabItem {
-                    Label("千问 0.6B", systemImage: "bubble.left.and.text.bubble.right")
+                    Label("端侧大模型", systemImage: "bubble.left.and.text.bubble.right")
                 }
 
             CoreMLBenchView()

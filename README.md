@@ -8,10 +8,11 @@
 
 ## 核心特性
 
-1. **Tab 1 · 千问 0.6B（`Qwen3-0.6B` 满血 ANE 对话实测）**
-   - 原生 Core ML（iOS 18+ `MLState` Stateful KV-Cache），零第三方推理框架，纯 Swift Byte-Level BPE 分词器；
-   - 5 项 ANE 专项改造（`1×1 Conv2d` 4D NCHW、`INT8 per-channel`、`STEP=4` 批量步进、16 块切分 `lm_head`、14+14 两段分片 + 残差流缩放防 FP16 `inf` 溢出），全部 **212 个权重层 100% 落入 ANE**；
-   - 支持切换 **CPU / GPU / NPU (ANE) / Auto**，实时展示 **`MLComputePlan` 三色硬件比例条 + 算子明细**、分阶段加载/编译进度条、TTFT 首字延迟、Decode `tok/s` 与进程 CPU 占用率。
+1. **Tab 1 · 端侧大模型双模对比（`面壁 MiniCPM4-0.5B` & `千问 Qwen3-0.6B` 满血 ANE）**
+   - 内置双模型一键切换：支持 **OpenBMB/MiniCPM4-0.5B**（24 层、7.3 万词表、8:1 轻量 GQA）与 **Qwen/Qwen3-0.6B**（28 层、15 万词表）；
+   - 原生 Core ML（iOS 18+ `MLState` Stateful KV-Cache），零第三方推理框架，纯 Swift 双格式 BPE 分词器（兼容 Byte-Level BPE 与 SentencePiece Metaspace BPE），选词采用 `Accelerate.vDSP_maxvi` 向量加速；
+   - 5 项 ANE 专项改造（`1×1 Conv2d` 4D NCHW、`INT8 per-channel`、`STEP=4` 批量步进、切块 `lm_head`、两段分片 + 残差流缩放防 FP16 `inf` 溢出），全部权重层 **100% 落入 ANE**；
+   - 支持切换 **CPU / GPU / NPU (ANE) / Auto**，秒级自动预览 **`MLComputePlan` 三色硬件比例条 + 算子明细**、分阶段加载/编译进度条、TTFT 首字延迟、Decode `tok/s` 与进程 CPU 占用率。
 2. **Tab 2 · Core ML 卷积三端验证（`BenchConvNet`）**
    - 预置 100% ANE 友好的 FP16 残差卷积模型（输入 `[1, 3, 224, 224]`），支持一键 CPU / GPU / NPU 三端测速对比、加速比与输出一致性误差校验。
 3. **Tab 3 · Metal GPU 实锤（`MPSMatrixMultiplication` vs `Accelerate`）**
@@ -23,21 +24,26 @@
 
 > **说明**：因 GitHub 单文件 100 MB 限制，仓库未提交 `Qwen3_Part1.mlpackage` / `Qwen3_Part2.mlpackage`（合计 ~860 MB），运行下方命令即可一键自动下载并导出（国内 ModelScope CDN，约 1–2 分钟）。
 
-### 1. 生成 Qwen3-0.6B 满血 ANE 模型分片
+### 1. 生成满血 ANE 模型分片（MiniCPM4-0.5B & Qwen3-0.6B）
 ```bash
 # 创建 Python 环境并安装依赖
 uv venv --python 3.12 .venv-export
 uv pip install --python .venv-export/bin/python torch transformers coremltools safetensors
 
-# 从 ModelScope 下载 Qwen/Qwen3-0.6B 原始权重
+# (A) 下载并导出面壁 MiniCPM4-0.5B (12+12 两段 INT8 满血 ANE)
+mkdir -p models/MiniCPM4-0.5B
+BASE="https://modelscope.cn/models/OpenBMB/MiniCPM4-0.5B/resolve/master"
+for f in config.json tokenizer_config.json tokenizer.json configuration_minicpm.py modeling_minicpm.py model.safetensors; do
+  curl -fL "$BASE/$f" -o "models/MiniCPM4-0.5B/$f"
+done
+.venv-export/bin/python scripts/export_minicpm4_ane.py
+
+# (B) 下载并导出千问 Qwen3-0.6B (14+14 两段 INT8 满血 ANE)
 mkdir -p models/Qwen3-0.6B
 BASE="https://modelscope.cn/models/Qwen/Qwen3-0.6B/resolve/master"
-curl -fL "$BASE/config.json" -o models/Qwen3-0.6B/config.json
-curl -fL "$BASE/tokenizer_config.json" -o models/Qwen3-0.6B/tokenizer_config.json
-curl -fL "$BASE/tokenizer.json" -o models/Qwen3-0.6B/tokenizer.json
-curl -fL "$BASE/model.safetensors" -o models/Qwen3-0.6B/model.safetensors
-
-# 导出 14+14 两段 INT8 Stateful 满血 ANE 模型
+for f in config.json tokenizer_config.json tokenizer.json model.safetensors; do
+  curl -fL "$BASE/$f" -o "models/Qwen3-0.6B/$f"
+done
 .venv-export/bin/python scripts/export_qwen3_stateful.py
 ```
 

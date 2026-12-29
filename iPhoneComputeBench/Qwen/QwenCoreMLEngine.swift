@@ -1,9 +1,11 @@
+import Accelerate
 import CoreML
 import Foundation
 
-/// Qwen3 单次生成的实时进度与最终汇总
+/// 端侧大模型单次生成的实时进度与最终汇总
 struct QwenGenerationStats: Identifiable, Sendable {
     let id = UUID()
+    let model: LocalLLMModel
     let target: CoreMLTarget
     let prompt: String
     let responseText: String
@@ -52,15 +54,14 @@ final class QwenCoreMLEngine: @unchecked Sendable {
 
     static let stepLen = 4
     static let maxSeqLen = 128
-    private let part1Name = "Qwen3_Part1"
-    private let part2Name = "Qwen3_Part2"
 
+    private var cachedModelSpec: LocalLLMModel?
     private var cachedTarget: CoreMLTarget?
     private var cachedPart1: MLModel?
     private var cachedPart2: MLModel?
     private var cachedPlan: ComputePlanSummary?
     private var cachedLoadMs: Double = 0
-    private var tokenizer: QwenTokenizer?
+    private var tokenizers: [LocalLLMModel: QwenTokenizer] = [:]
 
     private func locateCompiledModelURL(name: String) throws -> URL {
         if let compiled = Bundle.main.url(forResource: name, withExtension: "mlmodelc") {
@@ -72,26 +73,27 @@ final class QwenCoreMLEngine: @unchecked Sendable {
         throw QwenError.modelNotFound(name)
     }
 
-    private func getTokenizer() throws -> QwenTokenizer {
-        if let tok = tokenizer { return tok }
-        let tok = try QwenTokenizer(resourceName: "qwen3_tokenizer")
-        tokenizer = tok
+    private func getTokenizer(for spec: LocalLLMModel) throws -> QwenTokenizer {
+        if let tok = tokenizers[spec] { return tok }
+        let tok = try QwenTokenizer(resourceName: spec.tokenizerResource, isMetaspace: spec.isMetaspaceBPE)
+        tokenizers[spec] = tok
         return tok
     }
 
-    /// 仅快速读取 MLComputePlan（不加载权重，切换硬件时 ~0.3s 即可刷新 CPU/GPU/ANE 比例）
-    func previewComputePlan(target: CoreMLTarget) async -> ComputePlanSummary? {
-        guard let url1 = try? locateCompiledModelURL(name: part1Name),
-              let url2 = try? locateCompiledModelURL(name: part2Name) else {
+    /// 仅快速读取 MLComputePlan（不加载权重，切换模型或硬件时 ~0.3s 即可刷新 CPU/GPU/ANE 比例）
+    func previewComputePlan(model: LocalLLMModel, target: CoreMLTarget) async -> ComputePlanSummary? {
+        guard let url1 = try? locateCompiledModelURL(name: model.part1Name),
+              let url2 = try? locateCompiledModelURL(name: model.part2Name) else {
             return nil
         }
         let config = MLModelConfiguration()
         config.computeUnits = target.computeUnits
-        return await inspectCombinedComputePlan(urls: [url1, url2], configuration: config)
+        return await inspectCombinedComputePlan(urls: [url1, url2], configuration: config, modelName: model.shortName)
     }
 
     /// 预加载 Part1 + Part2 并合并两段分片的 MLComputePlan，支持分阶段进度回调
     func prepare(
+        model spec: LocalLLMModel,
         target: CoreMLTarget,
         onProgress: (@Sendable (QwenProgressEvent) -> Void)? = nil
     ) async throws -> (loadTimeMs: Double, plan: ComputePlanSummary?) {
@@ -99,11 +101,11 @@ final class QwenCoreMLEngine: @unchecked Sendable {
             throw QwenError.ios18Required
         }
 
-        if cachedTarget == target, cachedPart1 != nil, cachedPart2 != nil {
+        if cachedModelSpec == spec, cachedTarget == target, cachedPart1 != nil, cachedPart2 != nil {
             onProgress?(QwenProgressEvent(
                 progress: 0.90,
                 title: "⚡ 命中内存缓存（加载 0 ms）",
-                detail: "模型已常驻内存，直接开始推理...",
+                detail: "\(spec.shortName) 已常驻内存，直接开始推理...",
                 isCachedHit: true
             ))
             return (0, cachedPlan)
@@ -112,28 +114,29 @@ final class QwenCoreMLEngine: @unchecked Sendable {
         onProgress?(QwenProgressEvent(
             progress: 0.10,
             title: "1/4 初始化分词器与模型路径",
-            detail: "正在加载 Qwen3 BPE 分词词表...",
+            detail: "正在加载 \(spec.shortName) BPE 分词词表...",
             isCachedHit: false
         ))
-        _ = try getTokenizer()
+        _ = try getTokenizer(for: spec)
 
         cachedPart1 = nil
         cachedPart2 = nil
+        cachedModelSpec = nil
         cachedTarget = nil
         cachedPlan = nil
 
-        let url1 = try locateCompiledModelURL(name: part1Name)
-        let url2 = try locateCompiledModelURL(name: part2Name)
+        let url1 = try locateCompiledModelURL(name: spec.part1Name)
+        let url2 = try locateCompiledModelURL(name: spec.part2Name)
         let config = MLModelConfiguration()
         config.computeUnits = target.computeUnits
 
         onProgress?(QwenProgressEvent(
             progress: 0.25,
             title: "2/4 解析 MLComputePlan 硬件调度",
-            detail: "正在检查 28 层算子在 \(target.rawValue) 上的分配比例...",
+            detail: "正在检查 \(spec.shortName) 算子在 \(target.rawValue) 上的分配比例...",
             isCachedHit: false
         ))
-        let plan = await inspectCombinedComputePlan(urls: [url1, url2], configuration: config)
+        let plan = await inspectCombinedComputePlan(urls: [url1, url2], configuration: config, modelName: spec.shortName)
 
         let compileHint = (target == .cpuOnly)
             ? "正在将权重载入内存..."
@@ -142,7 +145,7 @@ final class QwenCoreMLEngine: @unchecked Sendable {
         let t0 = CFAbsoluteTimeGetCurrent()
         onProgress?(QwenProgressEvent(
             progress: 0.45,
-            title: "3/4 加载并编译 Part 1（0–13 层）",
+            title: "3/4 加载并编译 \(spec.part1Name)",
             detail: compileHint,
             isCachedHit: false
         ))
@@ -150,7 +153,7 @@ final class QwenCoreMLEngine: @unchecked Sendable {
 
         onProgress?(QwenProgressEvent(
             progress: 0.75,
-            title: "4/4 加载并编译 Part 2（14–27 层 + 词表）",
+            title: "4/4 加载并编译 \(spec.part2Name)",
             detail: compileHint,
             isCachedHit: false
         ))
@@ -164,6 +167,7 @@ final class QwenCoreMLEngine: @unchecked Sendable {
             isCachedHit: false
         ))
 
+        cachedModelSpec = spec
         cachedTarget = target
         cachedPart1 = m1
         cachedPart2 = m2
@@ -172,8 +176,9 @@ final class QwenCoreMLEngine: @unchecked Sendable {
         return (loadMs, plan)
     }
 
-    /// 流式生成文本（STEP=4 批量 Prefill + Stateful KV-Cache 高速 Decode，全 212 权重层 100% ANE）
+    /// 流式生成文本（STEP=4 批量 Prefill + Stateful KV-Cache 高速 Decode，全权重层 100% ANE）
     func generate(
+        model spec: LocalLLMModel,
         target: CoreMLTarget,
         userPrompt: String,
         maxNewTokens: Int = 64,
@@ -184,13 +189,13 @@ final class QwenCoreMLEngine: @unchecked Sendable {
             throw QwenError.ios18Required
         }
 
-        let (loadMs, plan) = try await prepare(target: target, onProgress: onProgress)
+        let (loadMs, plan) = try await prepare(model: spec, target: target, onProgress: onProgress)
         guard let part1 = cachedPart1, let part2 = cachedPart2 else {
-            throw QwenError.modelNotFound(part1Name)
+            throw QwenError.modelNotFound(spec.part1Name)
         }
-        let tok = try getTokenizer()
+        let tok = try getTokenizer(for: spec)
 
-        let formattedPrompt = "<|im_start|>user\n\(userPrompt)<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+        let formattedPrompt = spec.formatPrompt(userPrompt)
         let promptIds = tok.encode(formattedPrompt)
         guard promptIds.count < Self.maxSeqLen - 4 else {
             throw QwenError.promptTooLong(promptIds.count, Self.maxSeqLen)
@@ -324,6 +329,7 @@ final class QwenCoreMLEngine: @unchecked Sendable {
             let textSoFar = tok.decode(generatedIds, skipSpecialTokens: true)
 
             onUpdate(QwenGenerationStats(
+                model: spec,
                 target: target,
                 prompt: userPrompt,
                 responseText: textSoFar,
@@ -354,6 +360,7 @@ final class QwenCoreMLEngine: @unchecked Sendable {
         let finalCount = max(generatedIds.count, 1)
 
         let finalStats = QwenGenerationStats(
+            model: spec,
             target: target,
             prompt: userPrompt,
             responseText: tok.decode(generatedIds, skipSpecialTokens: true),
@@ -373,28 +380,29 @@ final class QwenCoreMLEngine: @unchecked Sendable {
         return finalStats
     }
 
+    /// 使用 Accelerate vDSP_maxvi 硬件向量化找最大值（先仅对最近 32 词做重复惩罚，消除 CPU 热点）
     private func argmaxWithRepetitionPenalty(logits: MLMultiArray, recentIds: [Int32]) -> Int32 {
         let count = logits.count
-        let recentSet = Set(recentIds.suffix(32))
-        let penalty: Float = 1.12
-
-        var bestIdx = 0
-        var bestVal: Float = -.greatestFiniteMagnitude
+        let penalty: Float = 1.15
 
         if logits.dataType == .float32 {
             let ptr = logits.dataPointer.bindMemory(to: Float.self, capacity: count)
-            for i in 0..<count {
-                var v = ptr[i]
-                if recentSet.contains(Int32(i)) {
-                    v = v > 0 ? (v / penalty) : (v * penalty)
-                }
-                if v > bestVal {
-                    bestVal = v
-                    bestIdx = i
+            for rid in Set(recentIds.suffix(32)) {
+                let idx = Int(rid)
+                if idx >= 0, idx < count {
+                    let v = ptr[idx]
+                    ptr[idx] = v > 0 ? (v / penalty) : (v * penalty)
                 }
             }
+            var maxVal: Float = -.greatestFiniteMagnitude
+            var maxIdx: vDSP_Length = 0
+            vDSP_maxvi(ptr, 1, &maxVal, &maxIdx, vDSP_Length(count))
+            return Int32(maxIdx)
         } else {
             let ptr = logits.dataPointer.bindMemory(to: Float16.self, capacity: count)
+            let recentSet = Set(recentIds.suffix(32))
+            var bestIdx = 0
+            var bestVal: Float = -.greatestFiniteMagnitude
             for i in 0..<count {
                 var v = Float(ptr[i])
                 if recentSet.contains(Int32(i)) {
@@ -405,13 +413,14 @@ final class QwenCoreMLEngine: @unchecked Sendable {
                     bestIdx = i
                 }
             }
+            return Int32(bestIdx)
         }
-        return Int32(bestIdx)
     }
 
     private func inspectCombinedComputePlan(
         urls: [URL],
-        configuration: MLModelConfiguration
+        configuration: MLModelConfiguration,
+        modelName: String
     ) async -> ComputePlanSummary? {
         guard #available(iOS 17.4, *) else { return nil }
         var cpuOps = 0, gpuOps = 0, aneOps = 0
@@ -476,7 +485,7 @@ final class QwenCoreMLEngine: @unchecked Sendable {
             gpuCostRatio: gpuCost / totalCost,
             aneCostRatio: aneCost / totalCost,
             details: details,
-            note: "已合并分析 Qwen3-0.6B（Part1 + Part2）共 \(totalOps) 个计算算子"
+            note: "已合并分析 \(modelName)（Part1 + Part2）共 \(totalOps) 个计算算子"
         )
     }
 

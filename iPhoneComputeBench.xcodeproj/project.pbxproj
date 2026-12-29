@@ -20,7 +20,10 @@
 		AA0000110000000000000001 /* QwenChatBenchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000120000000000000001 /* QwenChatBenchView.swift */; };
 		AA0000120000000000000001 /* Qwen3_Part1.mlpackage in Sources */ = {isa = PBXBuildFile; fileRef = BB0000130000000000000001 /* Qwen3_Part1.mlpackage */; };
 		AA0000140000000000000001 /* Qwen3_Part2.mlpackage in Sources */ = {isa = PBXBuildFile; fileRef = BB0000150000000000000001 /* Qwen3_Part2.mlpackage */; };
+		AA0000160000000000000001 /* MiniCPM4_Part1.mlpackage in Sources */ = {isa = PBXBuildFile; fileRef = BB0000170000000000000001 /* MiniCPM4_Part1.mlpackage */; };
+		AA0000170000000000000001 /* MiniCPM4_Part2.mlpackage in Sources */ = {isa = PBXBuildFile; fileRef = BB0000180000000000000001 /* MiniCPM4_Part2.mlpackage */; };
 		AA0000130000000000000001 /* qwen3_tokenizer.json in Resources */ = {isa = PBXBuildFile; fileRef = BB0000140000000000000001 /* qwen3_tokenizer.json */; };
+		AA0000180000000000000001 /* minicpm4_tokenizer.json in Resources */ = {isa = PBXBuildFile; fileRef = BB0000190000000000000001 /* minicpm4_tokenizer.json */; };
 		AA0000150000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB0000160000000000000001 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
@@ -40,7 +43,10 @@
 		BB0000120000000000000001 /* QwenChatBenchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QwenChatBenchView.swift; sourceTree = "<group>"; };
 		BB0000130000000000000001 /* Qwen3_Part1.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = Qwen3_Part1.mlpackage; sourceTree = "<group>"; };
 		BB0000150000000000000001 /* Qwen3_Part2.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = Qwen3_Part2.mlpackage; sourceTree = "<group>"; };
+		BB0000170000000000000001 /* MiniCPM4_Part1.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = MiniCPM4_Part1.mlpackage; sourceTree = "<group>"; };
+		BB0000180000000000000001 /* MiniCPM4_Part2.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = MiniCPM4_Part2.mlpackage; sourceTree = "<group>"; };
 		BB0000140000000000000001 /* qwen3_tokenizer.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = qwen3_tokenizer.json; sourceTree = "<group>"; };
+		BB0000190000000000000001 /* minicpm4_tokenizer.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = minicpm4_tokenizer.json; sourceTree = "<group>"; };
 		BB0000160000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -119,7 +125,10 @@
 				BB0000080000000000000001 /* BenchConvNet.mlpackage */,
 				BB0000130000000000000001 /* Qwen3_Part1.mlpackage */,
 				BB0000150000000000000001 /* Qwen3_Part2.mlpackage */,
+				BB0000170000000000000001 /* MiniCPM4_Part1.mlpackage */,
+				BB0000180000000000000001 /* MiniCPM4_Part2.mlpackage */,
 				BB0000140000000000000001 /* qwen3_tokenizer.json */,
+				BB0000190000000000000001 /* minicpm4_tokenizer.json */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -189,6 +198,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA0000130000000000000001 /* qwen3_tokenizer.json in Resources */,
+				AA0000180000000000000001 /* minicpm4_tokenizer.json in Resources */,
 				AA0000150000000000000001 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -213,6 +223,8 @@
 				AA0000110000000000000001 /* QwenChatBenchView.swift in Sources */,
 				AA0000120000000000000001 /* Qwen3_Part1.mlpackage in Sources */,
 				AA0000140000000000000001 /* Qwen3_Part2.mlpackage in Sources */,
+				AA0000160000000000000001 /* MiniCPM4_Part1.mlpackage in Sources */,
+				AA0000170000000000000001 /* MiniCPM4_Part2.mlpackage in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

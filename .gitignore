@@ -12,6 +12,7 @@ xcuserdata/
 *.ipa
 *.dSYM.zip
 *.dSYM
+*.trace/
 
 # Python 导出虚拟环境
 .venv-export/
@@ -23,3 +24,5 @@ models/
 iPhoneComputeBench/Resources/Qwen3_Part1.mlpackage/
 iPhoneComputeBench/Resources/Qwen3_Part2.mlpackage/
 iPhoneComputeBench/Resources/Qwen3_0_6B.mlpackage/
+iPhoneComputeBench/Resources/MiniCPM4_Part1.mlpackage/
+iPhoneComputeBench/Resources/MiniCPM4_Part2.mlpackage/

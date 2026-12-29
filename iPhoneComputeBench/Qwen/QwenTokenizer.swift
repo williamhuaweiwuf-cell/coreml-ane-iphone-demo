@@ -1,19 +1,79 @@
 import Foundation
 
-/// 零外部依赖的纯 Swift Qwen3 Byte-Level BPE 分词器（解析 HuggingFace tokenizer.json）
+/// App 内置端侧大模型规格（支持在界面一键切换对比）
+enum LocalLLMModel: String, CaseIterable, Identifiable, Sendable {
+    case minicpm4 = "面壁 MiniCPM4-0.5B"
+    case qwen3 = "千问 Qwen3-0.6B"
+
+    var id: String { rawValue }
+
+    var shortName: String {
+        switch self {
+        case .minicpm4: return "MiniCPM4-0.5B"
+        case .qwen3: return "Qwen3-0.6B"
+        }
+    }
+
+    var part1Name: String {
+        switch self {
+        case .minicpm4: return "MiniCPM4_Part1"
+        case .qwen3: return "Qwen3_Part1"
+        }
+    }
+
+    var part2Name: String {
+        switch self {
+        case .minicpm4: return "MiniCPM4_Part2"
+        case .qwen3: return "Qwen3_Part2"
+        }
+    }
+
+    var tokenizerResource: String {
+        switch self {
+        case .minicpm4: return "minicpm4_tokenizer"
+        case .qwen3: return "qwen3_tokenizer"
+        }
+    }
+
+    var isMetaspaceBPE: Bool {
+        switch self {
+        case .minicpm4: return true
+        case .qwen3: return false
+        }
+    }
+
+    var badgeText: String {
+        switch self {
+        case .minicpm4: return "24层 · 7.3万词 · INT8 ANE"
+        case .qwen3: return "28层 · 15万词 · INT8 ANE"
+        }
+    }
+
+    func formatPrompt(_ userMessage: String) -> String {
+        switch self {
+        case .minicpm4:
+            return "<|im_start|>user\n\(userMessage)<|im_end|>\n<|im_start|>assistant\n"
+        case .qwen3:
+            return "<|im_start|>user\n\(userMessage)<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+        }
+    }
+}
+
+/// 零外部依赖的纯 Swift BPE 分词器，同时兼容 Qwen3 (Byte-Level BPE) 与 MiniCPM4 (SentencePiece Metaspace BPE)
 final class QwenTokenizer: @unchecked Sendable {
     enum TokenizerError: LocalizedError {
-        case fileNotFound
+        case fileNotFound(String)
         case invalidFormat
 
         var errorDescription: String? {
             switch self {
-            case .fileNotFound: return "未在 Bundle 中找到 qwen3_tokenizer.json"
-            case .invalidFormat: return "qwen3_tokenizer.json 格式解析失败"
+            case .fileNotFound(let name): return "未在 Bundle 中找到 \(name).json"
+            case .invalidFormat: return "tokenizer.json 格式解析失败"
             }
         }
     }
 
+    private let isMetaspace: Bool
     private let vocab: [String: Int32]
     private let idToToken: [Int32: String]
     private let bpeRanks: [String: Int]
@@ -22,13 +82,11 @@ final class QwenTokenizer: @unchecked Sendable {
     private let byteEncoder: [UInt8: Character]
     private let byteDecoder: [Character: UInt8]
 
-    let imStartId: Int32
-    let imEndId: Int32
     let eosTokenIds: Set<Int32>
 
-    init(resourceName: String = "qwen3_tokenizer") throws {
+    init(resourceName: String = "qwen3_tokenizer", isMetaspace: Bool = false) throws {
         guard let url = Bundle.main.url(forResource: resourceName, withExtension: "json") else {
-            throw TokenizerError.fileNotFound
+            throw TokenizerError.fileNotFound(resourceName)
         }
         let data = try Data(contentsOf: url)
         guard
@@ -76,6 +134,7 @@ final class QwenTokenizer: @unchecked Sendable {
 
         let (enc, dec) = Self.buildByteMaps()
 
+        self.isMetaspace = isMetaspace
         self.vocab = v
         self.idToToken = rev
         self.bpeRanks = ranks
@@ -84,28 +143,20 @@ final class QwenTokenizer: @unchecked Sendable {
         self.byteEncoder = enc
         self.byteDecoder = dec
 
-        self.imStartId = specials["<|im_start|>"] ?? 151644
-        self.imEndId = specials["<|im_end|>"] ?? 151645
-        let endo = specials["<|endoftext|>"] ?? 151643
-        self.eosTokenIds = [self.imEndId, endo]
-    }
-
-    /// 构造 Qwen3 ChatML 提示词（默认关闭冗长思考过程，直接简洁回答）
-    func buildChatPrompt(userMessage: String, enableThinking: Bool = false) -> String {
-        if enableThinking {
-            return "<|im_start|>system\n你是简洁专业的端侧 AI 助手，请用中文简短回答。<|im_end|>\n<|im_start|>user\n\(userMessage)<|im_end|>\n<|im_start|>assistant\n"
-        } else {
-            return "<|im_start|>system\n你是简洁专业的端侧 AI 助手，请用中文简短回答。<|im_end|>\n<|im_start|>user\n\(userMessage)<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+        var eos: Set<Int32> = []
+        for key in ["<|im_end|>", "<|endoftext|>", "</s>"] {
+            if let id = specials[key] ?? v[key] {
+                eos.insert(id)
+            }
         }
+        self.eosTokenIds = eos
     }
 
-    /// 编码文本为 Token ID 序列（识别特殊 token + Byte-Level BPE）
     func encode(_ text: String) -> [Int32] {
         var result: [Int32] = []
         var cursor = text.startIndex
 
         while cursor < text.endIndex {
-            // 优先匹配特殊 token
             var matchedSpecial: (String, Int32)?
             for key in sortedSpecialKeys {
                 if text[cursor...].hasPrefix(key), let id = specialTokens[key] {
@@ -119,7 +170,6 @@ final class QwenTokenizer: @unchecked Sendable {
                 continue
             }
 
-            // 找到下一个特殊 token 之前的普通文本片段
             var nextSpecialIdx = text.endIndex
             for key in sortedSpecialKeys {
                 if let range = text.range(of: key, range: cursor..<text.endIndex), range.lowerBound < nextSpecialIdx {
@@ -128,36 +178,80 @@ final class QwenTokenizer: @unchecked Sendable {
             }
 
             let segment = String(text[cursor..<nextSpecialIdx])
-            result.append(contentsOf: encodePlainSegment(segment))
+            if isMetaspace {
+                result.append(contentsOf: encodeMetaspaceSegment(segment))
+            } else {
+                result.append(contentsOf: encodeByteLevelSegment(segment))
+            }
             cursor = nextSpecialIdx
         }
         return result
     }
 
-    /// 解码 Token ID 序列为 UTF-8 字符串（正确处理跨 token 的多字节中文 UTF-8）
     func decode(_ ids: [Int32], skipSpecialTokens: Bool = true) -> String {
         var bytes: [UInt8] = []
         bytes.reserveCapacity(ids.count * 3)
+
         for id in ids {
             if skipSpecialTokens, specialTokens.values.contains(id) { continue }
             guard let tok = idToToken[id] else { continue }
-            if specialTokens[tok] != nil {
-                bytes.append(contentsOf: tok.utf8)
-            } else {
-                for ch in tok {
-                    if let b = byteDecoder[ch] {
+
+            if isMetaspace {
+                // 处理 SentencePiece ByteFallback (<0xE4> 形式)
+                if tok.count == 6, tok.hasPrefix("<0x"), tok.hasSuffix(">") {
+                    let hex = tok.dropFirst(3).dropLast(1)
+                    if let b = UInt8(hex, radix: 16) {
                         bytes.append(b)
+                        continue
+                    }
+                }
+                let replaced = tok.replacingOccurrences(of: "▁", with: " ")
+                bytes.append(contentsOf: replaced.utf8)
+            } else {
+                if specialTokens[tok] != nil {
+                    bytes.append(contentsOf: tok.utf8)
+                } else {
+                    for ch in tok {
+                        if let b = byteDecoder[ch] {
+                            bytes.append(b)
+                        }
                     }
                 }
             }
         }
-        return String(decoding: bytes, as: UTF8.self)
+        var out = String(decoding: bytes, as: UTF8.self)
+        if isMetaspace, out.hasPrefix(" ") {
+            out.removeFirst()
+        }
+        return out
     }
 
-    // MARK: - Byte-Level BPE 内部实现
+    // MARK: - SentencePiece Metaspace BPE (MiniCPM4)
 
-    private func encodePlainSegment(_ segment: String) -> [Int32] {
-        // 按轻量空白/标点/中文字块切分，降低 BPE 合并长度
+    private func encodeMetaspaceSegment(_ segment: String) -> [Int32] {
+        guard !segment.isEmpty else { return [] }
+        // 按换行切分以保留精确的 \n token
+        let normalized = segment.replacingOccurrences(of: " ", with: "▁")
+        var out: [Int32] = []
+        for token in bpe(normalized) {
+            if let id = vocab[token] {
+                out.append(id)
+            } else {
+                // ByteFallback: 逐字节转 <0xXX>
+                for b in token.utf8 {
+                    let hexKey = String(format: "<0x%02X>", b)
+                    if let bid = vocab[hexKey] {
+                        out.append(bid)
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    // MARK: - GPT-2 / Qwen3 Byte-Level BPE
+
+    private func encodeByteLevelSegment(_ segment: String) -> [Int32] {
         let chunks = preTokenize(segment)
         var out: [Int32] = []
         for chunk in chunks {
@@ -173,7 +267,6 @@ final class QwenTokenizer: @unchecked Sendable {
     }
 
     private func preTokenize(_ text: String) -> [String] {
-        // 兼容英文单词、数字、换行与中文片段的轻量预切分
         let pattern = #"'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else {
             return [text]
@@ -218,7 +311,6 @@ final class QwenTokenizer: @unchecked Sendable {
         return word
     }
 
-    /// GPT-2 / Qwen 标准 256 字节 <-> Unicode 映射表
     private static func buildByteMaps() -> ([UInt8: Character], [Character: UInt8]) {
         var bs: [Int] = []
         bs.append(contentsOf: 33...126)

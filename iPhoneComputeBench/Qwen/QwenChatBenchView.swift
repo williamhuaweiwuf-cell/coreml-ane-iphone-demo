@@ -2,6 +2,7 @@ import SwiftUI
 
 @MainActor
 final class QwenChatBenchViewModel: ObservableObject {
+    @Published var selectedModel: LocalLLMModel = .minicpm4
     @Published var selectedTarget: CoreMLTarget = .cpuAndNeuralEngine
     @Published var promptText: String = "一句话介绍苹果神经网络引擎。"
     @Published var maxNewTokens: Int = 36
@@ -29,10 +30,11 @@ final class QwenChatBenchViewModel: ObservableObject {
     ]
 
     func refreshComputePlanPreview() {
+        let model = selectedModel
         let target = selectedTarget
         Task {
-            let plan = await engine.previewComputePlan(target: target)
-            if self.selectedTarget == target {
+            let plan = await engine.previewComputePlan(model: model, target: target)
+            if self.selectedModel == model && self.selectedTarget == target {
                 self.currentPlan = plan
             }
         }
@@ -43,17 +45,18 @@ final class QwenChatBenchViewModel: ObservableObject {
         let prompt = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else { return }
 
+        let model = selectedModel
         let target = selectedTarget
         let maxTokens = maxNewTokens
         isRunning = true
         errorMessage = nil
         progressValue = 0.05
         phaseTitle = "准备中..."
-        phaseDetail = "正在初始化 \(target.rawValue) 推理环境"
+        phaseDetail = "正在初始化 \(model.shortName) (\(target.rawValue)) 推理环境"
         isCachedHit = false
         elapsedSeconds = 0
         let startTime = CFAbsoluteTimeGetCurrent()
-        statusText = "正在加载 Qwen3-0.6B（\(target.rawValue)）..."
+        statusText = "正在加载 \(model.shortName)（\(target.rawValue)）..."
 
         timerTask?.cancel()
         timerTask = Task {
@@ -75,10 +78,11 @@ final class QwenChatBenchViewModel: ObservableObject {
                     }
                 }
 
-                let (_, plan) = try await engine.prepare(target: target, onProgress: progressHandler)
+                let (_, plan) = try await engine.prepare(model: model, target: target, onProgress: progressHandler)
                 self.currentPlan = plan
 
                 let finalStats = try await engine.generate(
+                    model: model,
                     target: target,
                     userPrompt: prompt,
                     maxNewTokens: maxTokens,
@@ -180,13 +184,13 @@ struct QwenChatBenchView: View {
                 }
                 .padding()
             }
-            .navigationTitle("千问 0.6B 三端实测")
-            .task(id: vm.selectedTarget) {
+            .navigationTitle("端侧大模型三端实测")
+            .task(id: "\(vm.selectedModel.rawValue)-\(vm.selectedTarget.rawValue)") {
                 vm.refreshComputePlanPreview()
             }
             .sheet(isPresented: $showPlanSheet) {
                 if let plan = vm.currentPlan {
-                    QwenOpScheduleSheet(targetName: vm.selectedTarget.rawValue, summary: plan)
+                    QwenOpScheduleSheet(targetName: "\(vm.selectedModel.shortName) \(vm.selectedTarget.rawValue)", summary: plan)
                 }
             }
         }
@@ -195,16 +199,24 @@ struct QwenChatBenchView: View {
     private var targetSelectorCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("选择推理硬件 (Qwen3-0.6B INT8)")
+                Text("选择端侧模型")
                     .font(.headline)
                 Spacer()
-                Text("ANE 满血")
+                Text(vm.selectedModel.badgeText)
                     .font(.caption2.bold())
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(Color.green.opacity(0.15), in: Capsule())
                     .foregroundStyle(.green)
             }
+
+            Picker("端侧模型", selection: $vm.selectedModel) {
+                ForEach(LocalLLMModel.allCases) { m in
+                    Text(m.rawValue).tag(m)
+                }
+            }
+            .pickerStyle(.segmented)
+            .disabled(vm.isRunning)
 
             Picker("推理硬件", selection: $vm.selectedTarget) {
                 ForEach(CoreMLTarget.allCases) { target in
@@ -214,7 +226,7 @@ struct QwenChatBenchView: View {
             .pickerStyle(.segmented)
             .disabled(vm.isRunning)
 
-            Text("配置：\(vm.selectedTarget.subtitle)")
+            Text("配置：\(vm.selectedModel.shortName) · \(vm.selectedTarget.subtitle)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -237,7 +249,7 @@ struct QwenChatBenchView: View {
                 .font(.caption)
             }
 
-            Text("MLComputePlan 算子硬件分配（共 \(plan.totalOps) 算子，全部 212 权重层已走 1×1 Conv）")
+            Text("MLComputePlan 算子硬件分配（共 \(plan.totalOps) 算子，全部权重层已走 1×1 Conv）")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -396,7 +408,7 @@ struct QwenChatBenchView: View {
     private func responseCard(_ stats: QwenGenerationStats) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("千问 0.6B 回复（\(stats.target.rawValue)）")
+                Text("\(stats.model.shortName) 回复（\(stats.target.rawValue)）")
                     .font(.subheadline.bold())
                 Spacer()
                 Text("加载 \(String(format: "%.0f", stats.loadTimeMs)) ms")
@@ -421,7 +433,7 @@ struct QwenChatBenchView: View {
             ForEach(vm.orderedHistory) { item in
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(item.target.rawValue)
+                        Text("\(item.model.shortName) · \(item.target.rawValue)")
                             .font(.caption.bold())
                         if let p = item.planSummary, p.totalOps > 0 {
                             Text("ANE \(Int(round(p.aneOpRatio * 100)))% · GPU \(Int(round(p.gpuOpRatio * 100)))% · CPU \(Int(round(p.cpuOpRatio * 100)))%")
