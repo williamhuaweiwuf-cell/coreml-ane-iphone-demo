@@ -1,0 +1,25 @@
+# macOS & Xcode
+.DS_Store
+~$*
+build/
+DerivedData/
+xcuserdata/
+*.xcuserdata
+*.xcscmblueprint
+*.xccheckout
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Python 导出虚拟环境
+.venv-export/
+__pycache__/
+*.pyc
+
+# 超大原始模型与导出产物 (>100MB，请运行 scripts/export_qwen3_stateful.py 一键生成)
+models/
+iPhoneComputeBench/Resources/Qwen3_Part1.mlpackage/
+iPhoneComputeBench/Resources/Qwen3_Part2.mlpackage/
+iPhoneComputeBench/Resources/Qwen3_0_6B.mlpackage/
